@@ -10,6 +10,10 @@ DF製 a-blog cms 拡張アプリのリリースJSONを読み込み、変更履�
 - `product + version` のカスタムフィールドで重複作成を防ぎます。
 - `release.sh` から外部POSTを受け、告知エントリー作成を自動化できます。
 
+## 動作環境
+
+a-blog cms 3.2.27 以降の 3.2 系では PHP 8.1.x〜8.5.x に対応します。PHP 8.1〜8.5 の各マイナーで、リリース JSON のローカルファイル・HTTP からの読み込み、並び順・件数制限、不正な JSON やバージョン欠落時のエラー表示を確認しました。[a-blog cms の PHP バージョン対応表](https://developer.a-blogcms.jp/document/requirements.html)
+
 ## インストール
 
 1. `DF_ReleasePublisher` フォルダを `extension/plugins/` に配置します。
@@ -137,7 +141,7 @@ POST先では `ACMS_POST_ReleasePublisherWebhook`、`api_token`、`product`、`v
 データファーム製 a-blog cms 拡張アプリの共通公開ルールは、`../_shared/DF_EXTENSION_APP_GUIDELINES.md` と `../_shared/DF_EXTENSION_APP_ADMIN_TEMPLATE_HOWTO.md` を参照してください。
 
 ```bash
-tools/release.sh 0.3.3
+tools/release.sh 0.3.4
 ```
 
 リリーススクリプトは配布ZIP、GitHub Release本文、リリースJSONを生成します。`DF_RELEASE_SYNC_ENABLED=1` の場合だけ、生成JSONをSFTPで指定先へ同期します。
