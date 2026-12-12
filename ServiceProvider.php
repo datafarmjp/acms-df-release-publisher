@@ -7,7 +7,7 @@ use Acms\Services\Common\InjectTemplate;
 
 class ServiceProvider extends ACMS_App
 {
-    public const VERSION = '0.3.4';
+    public const VERSION = '0.3.5';
 
     private const GET_WRAPPER_MARKER = 'DF_ReleasePublisher managed GET wrapper';
     private const POST_WRAPPER_MARKER = 'DF_ReleasePublisher managed POST wrapper';
@@ -82,6 +82,11 @@ class ServiceProvider extends ACMS_App
 
     private function injectAdminTemplate()
     {
+        // Modules run before template IF blocks, so scope Admin_Config in PHP.
+        if (!defined('ADMIN') || ADMIN !== 'app_' . $this->menu) {
+            return;
+        }
+
         InjectTemplate::singleton()->add(
             'admin-main',
             PLUGIN_DIR . 'DF_ReleasePublisher/template/admin/app/df-release-publisher.html'

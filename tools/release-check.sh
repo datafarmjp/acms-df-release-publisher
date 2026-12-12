@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-0.3.3}"
+VERSION="${1:-0.3.5}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PHP_BIN="${PHP_BIN:-$(command -v php || true)}"
 if [ -z "$PHP_BIN" ] && [ -d /Applications/MAMP/bin/php ]; then
@@ -41,4 +41,9 @@ find . -path './.git' -prune -o -path './tools' -prune -o -name '*.php' -print0 
   | xargs -0 -n 1 "$PHP_BIN" -l >/tmp/df_release_publisher_release_check.out 2>&1
 
 rm -f /tmp/df_release_publisher_release_check.out
+
+if [ -f tests/admin-template-scope.php ]; then
+  "$PHP_BIN" tests/admin-template-scope.php
+fi
+
 echo "release check passed"

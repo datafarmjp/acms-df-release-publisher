@@ -6,18 +6,7 @@ class ReleaseFeed
 {
     public static function rows(array $products, int $limit): array
     {
-        $rows = [];
-        foreach ($products as $product) {
-            foreach (self::releasesForProduct($product) as $release) {
-                $rows[] = $release;
-            }
-        }
-
-        usort($rows, function ($a, $b) {
-            return strcmp((string)($b['date'] ?? ''), (string)($a['date'] ?? ''));
-        });
-
-        return array_slice($rows, 0, max(1, min(50, $limit)));
+        return self::preview($products, $limit)['releases'];
     }
 
     public static function preview(array $products, int $limit): array
@@ -58,11 +47,6 @@ class ReleaseFeed
         ];
     }
 
-    private static function releasesForProduct(array $product): array
-    {
-        return self::releasesForProductWithDiagnostics($product)['releases'];
-    }
-
     private static function releasesForProductWithDiagnostics(array $product): array
     {
         $jsonUrl = (string)($product['json_url'] ?? '');
@@ -80,10 +64,26 @@ class ReleaseFeed
 
         $payload = $loaded['payload'];
         $items = isset($payload['releases']) && is_array($payload['releases']) ? $payload['releases'] : [$payload];
+        $expected = (string)($product['product'] ?? '');
+        $feedProduct = $payload['product'] ?? null;
         $rows = [];
         foreach ($items as $item) {
             if (!is_array($item)) {
                 continue;
+            }
+            // A list may declare its product once at the top. Never infer it from the URL
+            // or accept a feed that would route an announcement to another product.
+            $itemProduct = array_key_exists('product', $item) ? $item['product'] : $feedProduct;
+            if ($expected === '' || $itemProduct !== $expected
+                || (array_key_exists('product', $payload) && $feedProduct !== $expected)) {
+                return [
+                    'releases' => [],
+                    'errors' => [[
+                        'product' => $expected,
+                        'json_url' => trim($jsonUrl),
+                        'message' => 'JSONのproductが未指定、または保存済み設定のproductと一致しません。',
+                    ]],
+                ];
             }
             $row = self::normalizeRelease($item, $product);
             if ($row) {
@@ -183,7 +183,7 @@ class ReleaseFeed
         }
 
         return [
-            'product' => self::text((string)($item['product'] ?? $product['product']), 80),
+            'product' => $product['product'],
             'display_name' => self::text((string)($item['display_name'] ?? $product['display_name']), 80),
             'version' => $version,
             'tag' => self::text((string)($item['tag'] ?? ('v' . $version)), 40),

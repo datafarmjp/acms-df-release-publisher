@@ -23,6 +23,8 @@ a-blog cms 3.2.27 以降の 3.2 系では PHP 8.1.x〜8.5.x に対応します�
 
 管理画面は `themes/system/admin/app/df-release-publisher.html` へコピーせず、a-blog cms の `InjectTemplate` でプラグイン内テンプレートを差し込みます。パンくず名も `admin-topicpath` で差し込みます。
 
+設定画面とパンくずは、DFリリースの管理画面を開いた時だけPHP側で登録します。他の管理ページでは設定モジュールを実行しないため、設定操作権限のない編集者も通常の管理ページを利用できます。DFリリースの設定画面では、従来どおり設定操作権限が必要です。
+
 ## 設定例
 
 ```json
@@ -126,6 +128,8 @@ POST先では `ACMS_POST_ReleasePublisherWebhook`、`api_token`、`product`、`v
 
 ## リリースJSON形式
 
+`product` は保存済み設定の製品コードと一致させてください。`releases` 配列の場合は、JSONの最上位に共通の `product` を指定するか、各要素に指定します。製品コードの欠落や不一致があるJSONは、表示・告知作成の対象から除外します。
+
 ```json
 {
   "product": "DF_InputAssist",
@@ -145,12 +149,23 @@ POST先では `ACMS_POST_ReleasePublisherWebhook`、`api_token`、`product`、`v
 }
 ```
 
+## 管理画面の回帰テスト
+
+```bash
+php tests/admin-template-scope.php
+php tests/release-product.php
+```
+
+実際の `ServiceProvider` を使い、DFリリース以外の管理ページ・公開ページ・`ADMIN` 未定義時に、設定画面とパンくずを登録しないことを確認します。CMSの起動・DB接続・外部通信・ファイル書き込みは行いません。開発用テストがある場合は、`tools/release-check.sh` でも実行します。
+
+`release-product.php` は一時JSONを用いて、同一バージョンの別製品や製品コードのないリリースを受け付けないことを確認します。CMSやDBへの接続は不要です。
+
 ## リリース
 
 データファーム製 a-blog cms 拡張アプリの共通公開ルールは、`../_shared/DF_EXTENSION_APP_GUIDELINES.md` と `../_shared/DF_EXTENSION_APP_ADMIN_TEMPLATE_HOWTO.md` を参照してください。
 
 ```bash
-tools/release.sh 0.3.4
+tools/release.sh 0.3.5
 ```
 
 リリーススクリプトは配布ZIP、GitHub Release本文、リリースJSONを生成します。`DF_RELEASE_SYNC_ENABLED=1` の場合だけ、生成JSONをSFTPで指定先へ同期します。

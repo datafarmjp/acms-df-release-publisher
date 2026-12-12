@@ -52,16 +52,16 @@ class ReleaseEntryPublisher
                 continue;
             }
 
-            $found = self::findExisting((string)$release['product'], (string)$release['version'], $blogId);
-            if ($found) {
-                $existing[] = array_merge($found, [
-                    'product' => $release['product'],
-                    'version' => $release['version'],
-                    'title' => $found['title'],
-                ]);
-                continue;
+            try {
+                $result = self::publishOne($release, $blogId, $categoryId, $status, $userId, (array)($target['tags'] ?? []));
+                if ($result['existing']) {
+                    $existing[] = $result['entry'];
+                } else {
+                    $created[] = $result['entry'];
+                }
+            } catch (\Throwable $e) {
+                $errors[] = ['product' => (string)$release['product'], 'message' => $e->getMessage()];
             }
-            $created[] = self::createEntry($release, $blogId, $categoryId, $status, $userId, (array)($target['tags'] ?? []));
         }
 
         return [
@@ -69,6 +69,56 @@ class ReleaseEntryPublisher
             'existing' => $existing,
             'errors' => $errors,
         ];
+    }
+
+    private static function publishOne(array $release, int $blogId, int $categoryId, string $status, int $userId, array $tags): array
+    {
+        $db = \DB::singleton(dsn());
+        $lockName = self::lockName($blogId, (string)$release['product'], (string)$release['version']);
+        $locked = $db->query(['sql' => 'SELECT GET_LOCK(?, ?)', 'params' => [$lockName, 5]], 'one');
+        if ((string)$locked !== '1') {
+            throw new \RuntimeException('告知作成のロックを取得できませんでした。少し待って再実行してください。');
+        }
+        $transactionStarted = false;
+        try {
+            // Search only after locking so concurrent callers see the committed winner.
+            $found = self::findExisting((string)$release['product'], (string)$release['version'], $blogId);
+            if ($found) {
+                return ['existing' => true, 'entry' => array_merge($found, [
+                    'product' => $release['product'], 'version' => $release['version'],
+                ])];
+            }
+            $db->beginTransaction();
+            $transactionStarted = true;
+            $entry = self::createEntry($release, $blogId, $categoryId, $status, $userId, $tags);
+            $db->commit();
+            $transactionStarted = false;
+            return ['existing' => false, 'entry' => $entry];
+        } catch (\Throwable $e) {
+            if ($transactionStarted) {
+                $db->rollBack();
+            }
+            throw $e;
+        } finally {
+            $db->query(['sql' => 'SELECT RELEASE_LOCK(?)', 'params' => [$lockName]], 'one');
+        }
+    }
+
+    private static function lockName(int $blogId, string $product, string $version): string
+    {
+        $dsn = dsn();
+        return 'df_release_' . sha1(serialize([
+            $dsn['name'] ?? '', $dsn['prefix'] ?? '', $blogId, $product, $version,
+        ]));
+    }
+
+    private static function checkedQuery($sql, string $mode = 'exec')
+    {
+        $result = \DB::query($sql, $mode);
+        if ($result === false) {
+            throw new \RuntimeException('告知データを保存・確認できませんでした。再実行してください。');
+        }
+        return $result;
     }
 
     private static function productConfig(array $products, string $productName): array
@@ -209,7 +259,8 @@ class ReleaseEntryPublisher
         $sql->addWhereOpr('entry_status', 'trash', '<>');
         $sql->setOrder('entry_id', 'DESC');
         $sql->setLimit(1);
-        $row = \DB::query($sql->get(dsn()), 'row');
+        $statement = self::checkedQuery($sql->get(dsn()));
+        $row = \DB::next($statement);
         if (!$row) {
             return null;
         }
@@ -229,13 +280,16 @@ class ReleaseEntryPublisher
         if ($entryIds) {
             $sql->addWhereIn('field_eid', $entryIds);
         }
-        $rows = \DB::query($sql->get(dsn()), 'list');
+        $rows = self::checkedQuery($sql->get(dsn()), 'list');
         return array_values(array_filter(array_map('intval', is_array($rows) ? $rows : [])));
     }
 
     private static function createEntry(array $release, int $blogId, int $categoryId, string $status, int $userId, array $tags = []): array
     {
-        $eid = (int)\DB::query(\SQL::nextval('entry_id', dsn()), 'seq');
+        $eid = (int)self::checkedQuery(\SQL::nextval('entry_id', dsn()), 'seq');
+        if ($eid < 1) {
+            throw new \RuntimeException('告知エントリーIDを取得できませんでした。');
+        }
         $date = self::releaseDate((string)($release['date'] ?? ''));
         $datetime = $date . ' 00:00:00';
         $posted = date('Y-m-d H:i:s', defined('REQUEST_TIME') ? REQUEST_TIME : time());
@@ -273,13 +327,18 @@ class ReleaseEntryPublisher
         foreach ($entry as $key => $value) {
             $sql->addInsert($key, $value);
         }
-        \DB::query($sql->get(dsn()), 'exec');
+        self::checkedQuery($sql->get(dsn()));
         self::insertBodyUnit($eid, $blogId, self::bodyHtml($release));
         self::saveTags($eid, $blogId, $tags);
         self::saveReleaseFields($eid, $blogId, $release);
         Common::saveFulltext('eid', $eid, self::fulltext($release, $title), $blogId);
-        if (class_exists('\ACMS_RAM')) {
-            \ACMS_RAM::entry($eid, $entry);
+        // Common's helpers can swallow SQL errors when DB debug is disabled.
+        $verify = \SQL::newSelect('fulltext');
+        $verify->addSelect('fulltext_eid');
+        $verify->addWhereOpr('fulltext_eid', $eid);
+        $verify->addWhereOpr('fulltext_blog_id', $blogId);
+        if ((int)self::checkedQuery($verify->get(dsn()), 'one') !== $eid) {
+            throw new \RuntimeException('告知の全文検索データを保存できませんでした。');
         }
 
         return [
@@ -294,7 +353,7 @@ class ReleaseEntryPublisher
     private static function insertBodyUnit(int $entryId, int $blogId, string $html): void
     {
         $sql = \SQL::newInsert('column');
-        $sql->addInsert('column_id', (int)\DB::query(\SQL::nextval('column_id', dsn()), 'seq'));
+        $sql->addInsert('column_id', self::newBodyUnitId());
         $sql->addInsert('column_sort', 1);
         $sql->addInsert('column_align', 'auto');
         $sql->addInsert('column_type', 'html');
@@ -307,7 +366,29 @@ class ReleaseEntryPublisher
         $sql->addInsert('column_field_5', '');
         $sql->addInsert('column_entry_id', $entryId);
         $sql->addInsert('column_blog_id', $blogId);
-        \DB::query($sql->get(dsn()), 'exec');
+        self::checkedQuery($sql->get(dsn()));
+    }
+
+    private static function newBodyUnitId()
+    {
+        // CMS 3.2 uses UUIDs and no longer has sequence_column_id; older schemas use integers.
+        $table = str_replace('`', '``', (string)(dsn()['prefix'] ?? '') . 'column');
+        $statement = self::checkedQuery(['sql' => "SHOW COLUMNS FROM `{$table}` LIKE 'column_id'", 'params' => []]);
+        $column = \DB::next($statement);
+        if (!$column) {
+            throw new \RuntimeException('告知本文の保存形式を確認できませんでした。');
+        }
+        if (preg_match('/^(?:var)?char\(/i', (string)$column['Type'])) {
+            $bytes = random_bytes(16);
+            $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+            $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
+            return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+        }
+        $id = (int)self::checkedQuery(\SQL::nextval('column_id', dsn()), 'seq');
+        if ($id < 1) {
+            throw new \RuntimeException('告知本文のIDを取得できませんでした。');
+        }
+        return $id;
     }
 
     private static function saveReleaseFields(int $entryId, int $blogId, array $release): void
@@ -324,7 +405,18 @@ class ReleaseEntryPublisher
             $field->setField($key, $value);
             $field->setMeta($key, 'search', true);
         }
-        Common::saveField('eid', $entryId, $field, null, null, $blogId);
+        if (Common::saveField('eid', $entryId, $field, null, null, $blogId) === false) {
+            throw new \RuntimeException('告知の識別フィールドを保存できませんでした。');
+        }
+        foreach ($values as $key => $value) {
+            // CMS omits empty optional fields when serializing Field values.
+            if ($value === '') {
+                continue;
+            }
+            if (!in_array($entryId, self::fieldEntryIds($key, $value, [$entryId]), true)) {
+                throw new \RuntimeException('告知の識別フィールドを保存できませんでした。');
+            }
+        }
     }
 
     private static function saveTags(int $entryId, int $blogId, array $tags): void
@@ -347,7 +439,7 @@ class ReleaseEntryPublisher
             ]);
         }
         if ($sql->hasData()) {
-            \DB::query($sql->get(dsn()), 'exec');
+            self::checkedQuery($sql->get(dsn()));
         }
     }
 
