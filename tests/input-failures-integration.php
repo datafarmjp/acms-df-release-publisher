@@ -16,4 +16,18 @@ $r=Publisher::publishLatest([['product'=>'DF_Bad','json_url'=>'invalid.json'],..
 stage2Check(count($r['created'])===1 && count($r['errors'])===1,'mixed products preserve success and error');
 $r=Publisher::publishLatest([['product'=>'DF_Bad','json_url'=>'missing.json'],...$products],10,$settings);
 stage2Check(count($r['existing'])===1 && !$r['created'] && count($r['errors'])===1,'mixed resend reports existing and error');
+file_put_contents('valid.json', json_encode(['product'=>'DF_Fixture', 'releases'=>[
+    ['date'=>'2026-01-02', 'version'=>'1.1.9'],
+    ['date'=>'2026-01-02', 'version'=>'1.1.10'],
+    ['date'=>'2026-01-01', 'version'=>'1.0.1'],
+]]));
+foreach (['1.1.10','1.0.1'] as $version) {
+    $filter = ['product'=>'DF_Fixture','version'=>$version];
+    $r = Publisher::publishLatest($products, 1, $settings, $filter);
+    stage2Check(array_column($r['created'], 'version') === [$version] && !$r['existing'] && !$r['errors'],
+        'only the requested release is created, even beyond the preview limit: ' . $version);
+    $r = Publisher::publishLatest($products, 10, $settings, $filter);
+    stage2Check(array_column($r['existing'], 'version') === [$version] && !$r['created'] && !$r['errors'],
+        'unrelated releases do not cause errors or duplicate entries: ' . $version);
+}
 stage2Finish();

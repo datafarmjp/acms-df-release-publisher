@@ -24,19 +24,11 @@ class ReleaseEntryPublisher
             }
         }
 
-        $preview = ReleaseFeed::preview($products, $limit);
+        $preview = ReleaseFeed::preview($products, $limit, $targetVersion);
         $created = [];
         $existing = [];
         $errors = $preview['errors'];
         foreach ($preview['releases'] as $release) {
-            if ($targetVersion !== '' && (string)$release['version'] !== $targetVersion) {
-                $errors[] = [
-                    'product' => (string)$release['product'],
-                    'message' => 'POSTされたversionとlatest.jsonのversionが一致しません。',
-                ];
-                continue;
-            }
-
             $productConfig = self::productConfig($products, (string)$release['product']);
             $target = self::entryTarget($settings, $productConfig);
             $blogId = (int)$target['blog_id'];

@@ -110,6 +110,8 @@ export DF_RELEASE_PUBLISH_TOKEN="管理画面で保存したAPIトークン"
 
 POST先では `ACMS_POST_ReleasePublisherWebhook`、`api_token`、`product`、`version` を受け取ります。POSTされた本文そのものは正本にせず、保存済み設定のJSON URLから再取得した `latest.json` の `product/version` が一致する場合だけ告知エントリーを作成します。
 
+`releases` 配列で複数の版を掲載する場合、Webhookは全件の製品名を検証した上で、表示件数を適用する前に指定された版を選びます。一覧では同じ製品の同日リリースを新しい版から表示します。
+
 ## 表示例
 
 ```html
@@ -128,7 +130,7 @@ POST先では `ACMS_POST_ReleasePublisherWebhook`、`api_token`、`product`、`v
 
 ## リリースJSON形式
 
-`product` は保存済み設定の製品コードと一致させてください。`releases` 配列の場合は、JSONの最上位に共通の `product` を指定するか、各要素に指定します。製品コードの欠落や不一致があるJSONは、表示・告知作成の対象から除外します。
+`product` は保存済み設定の製品コードと一致させてください。`releases` 配列の場合は、JSONの最上位に共通の `product` を指定するか、各要素に指定します。製品コードの欠落や不一致があるJSONは、表示・告知作成の対象から除外します。バージョンは40文字以内の文字列で指定してください。日付を指定する場合は、実在する日を YYYY-MM-DD 形式で記載します。
 
 ```json
 {
@@ -165,7 +167,7 @@ php tests/release-product.php
 データファーム製 a-blog cms 拡張アプリの共通公開ルールは、`../_shared/DF_EXTENSION_APP_GUIDELINES.md` と `../_shared/DF_EXTENSION_APP_ADMIN_TEMPLATE_HOWTO.md` を参照してください。
 
 ```bash
-tools/release.sh 0.3.5
+tools/release.sh 0.3.6
 ```
 
 リリーススクリプトは配布ZIP、GitHub Release本文、リリースJSONを生成します。`DF_RELEASE_SYNC_ENABLED=1` の場合だけ、生成JSONをSFTPで指定先へ同期します。

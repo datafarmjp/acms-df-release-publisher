@@ -9,7 +9,7 @@ class ReleaseFeed
         return self::preview($products, $limit)['releases'];
     }
 
-    public static function preview(array $products, int $limit): array
+    public static function preview(array $products, int $limit, string $targetVersion = ''): array
     {
         if (!$products) {
             return [
@@ -27,7 +27,26 @@ class ReleaseFeed
         $errors = [];
         foreach ($products as $product) {
             $result = self::releasesForProductWithDiagnostics($product);
-            foreach ($result['releases'] as $release) {
+            // Validate the whole feed before selecting a webhook version. The
+            // display limit must not hide a match or a foreign product.
+            $releases = $result['releases'];
+            if ($targetVersion !== '' && $releases) {
+                $releases = array_filter($releases, static function ($row) use ($targetVersion) {
+                    return $row['version'] === $targetVersion;
+                });
+                if (!$releases) {
+                    $errors[] = [
+                        'product' => (string)$product['product'],
+                        'message' => 'POSTされたversionとlatest.jsonのversionが一致しません。',
+                    ];
+                }
+            }
+            // The stable date sort below preserves this order for same-day
+            // releases without comparing versions of unrelated products.
+            usort($releases, static function ($a, $b) {
+                return version_compare($b['version'], $a['version']);
+            });
+            foreach ($releases as $release) {
                 $rows[] = $release;
             }
             foreach ($result['errors'] as $error) {
@@ -102,7 +121,7 @@ class ReleaseFeed
             'errors' => [[
                 'product' => (string)($product['product'] ?? ''),
                 'json_url' => trim($jsonUrl),
-                'message' => 'JSONは取得できましたが、有効なリリース情報がありませんでした。version などの必須項目を確認してください。',
+                'message' => '有効なリリース情報がありません。version と日付の形式を確認してください。',
             ]],
         ];
     }
@@ -168,13 +187,43 @@ class ReleaseFeed
 
     private static function normalizeRelease(array $item, array $product): ?array
     {
-        $version = self::text((string)($item['version'] ?? ''), 40);
-        if ($version === '') {
+        // A release identifier is also a database key. Never truncate it or
+        // coerce a container or boolean into a different release's identity.
+        $rawVersion = $item['version'] ?? '';
+        if (!is_string($rawVersion) && !is_int($rawVersion)) {
             return null;
+        }
+        $version = trim((string)$rawVersion);
+        if ($version === '' || self::text($version, 40) !== $version) {
+            return null;
+        }
+        $date = $item['date'] ?? '';
+        if ($date !== '' && (!is_string($date) || !self::validDate($date))) {
+            return null;
+        }
+        $tag = $item['tag'] ?? ('v' . $version);
+        if (!is_string($tag) || trim($tag) === '' || self::text($tag, 41) !== trim($tag)) {
+            return null;
+        }
+        $tag = trim($tag);
+        // Some products use custom tag names. Only version-shaped tags
+        // explicitly claim a version that can contradict the feed.
+        if (preg_match('/^v?\d+(?:\.\d+)+(?:[-+][a-z0-9.+-]+)?$/iD', $tag)
+            && $tag !== $version && $tag !== 'v' . $version && $tag !== 'V' . $version) {
+            return null;
+        }
+        foreach (['display_name', 'title', 'github_release_url', 'changelog_url', 'download_url',
+            'previous_version', 'previous_tag', 'body_markdown', 'body_markdown_since_previous_release'] as $key) {
+            if (isset($item[$key]) && !is_scalar($item[$key])) {
+                return null;
+            }
         }
         $changes = [];
         if (isset($item['changes']) && is_array($item['changes'])) {
             foreach ($item['changes'] as $change) {
+                if (!is_string($change)) {
+                    continue;
+                }
                 $text = self::text((string)$change, 240);
                 if ($text !== '') {
                     $changes[] = ['text' => $text];
@@ -186,8 +235,8 @@ class ReleaseFeed
             'product' => $product['product'],
             'display_name' => self::text((string)($item['display_name'] ?? $product['display_name']), 80),
             'version' => $version,
-            'tag' => self::text((string)($item['tag'] ?? ('v' . $version)), 40),
-            'date' => self::date((string)($item['date'] ?? '')),
+            'tag' => $tag,
+            'date' => $date,
             'title' => self::text((string)($item['title'] ?? ($product['display_name'] . ' v' . $version)), 160),
             'github_release_url' => self::url((string)($item['github_release_url'] ?? $product['github_releases_url'] ?? '')),
             'changelog_url' => self::url((string)($item['changelog_url'] ?? '')),
@@ -209,9 +258,10 @@ class ReleaseFeed
         return substr($value, 0, $max);
     }
 
-    private static function date(string $value): string
+    private static function validDate(string $value): bool
     {
-        return preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) ? $value : '';
+        return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $value, $parts)
+            && checkdate((int)$parts[2], (int)$parts[3], (int)$parts[1]);
     }
 
     private static function url(string $value): string
